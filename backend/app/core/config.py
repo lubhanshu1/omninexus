@@ -52,7 +52,7 @@ class Settings:
         # domains should remain explicitly listed in CORS_ORIGINS.
         self.CORS_ORIGIN_REGEX = os.getenv(
             "CORS_ORIGIN_REGEX",
-            r"^https://[a-z0-9-]+\\.vercel\\.app$",
+            r"^https://[a-z0-9-]+\.vercel\.app$",
         ).strip() or None
 
 
