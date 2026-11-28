@@ -173,6 +173,10 @@ app.add_middleware(
 
     allow_origins=settings.CORS_ORIGINS,
 
+    # Accept the configured Vercel production and preview URL pattern. Exact
+    # custom domains continue to be controlled by CORS_ORIGINS.
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX,
+
     # Vercel preview + production domains, while preserving local development.
     # Authentication uses an explicit Authorization header, not browser cookies.
     allow_credentials=False,

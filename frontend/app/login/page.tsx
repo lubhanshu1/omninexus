@@ -286,7 +286,7 @@ export default function Login() {
 
         const timeout = window.setTimeout(() => {
           controller.abort();
-        }, 20000);
+        }, 60000);
 
         const response = await fetch(
           HEALTH_ENDPOINT,

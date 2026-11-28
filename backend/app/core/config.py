@@ -48,6 +48,12 @@ class Settings:
         self.CORS_ORIGINS: List[str] = [
             origin.strip() for origin in cors_value.split(",") if origin.strip()
         ]
+        # Permit the frontend's Vercel production and preview URLs. Custom
+        # domains should remain explicitly listed in CORS_ORIGINS.
+        self.CORS_ORIGIN_REGEX = os.getenv(
+            "CORS_ORIGIN_REGEX",
+            r"^https://[a-z0-9-]+\\.vercel\\.app$",
+        ).strip() or None
 
 
 settings = Settings()
