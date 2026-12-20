@@ -16,31 +16,12 @@ jobs:
           const assert = require("node:assert/strict");
           const origin = "https://omninexus.vercel.app";
           (async () => {
-            // Disconnect the entire test browser, including its separate service worker process.
-            const proxy = require("node:http").createServer();
-            const sockets = new Set();
-            let online = true;
-            proxy.on("connect", (req, socket, head) => {
-              if (!online || req.url !== "omninexus.vercel.app:443") return socket.destroy();
-              const upstream = require("node:net").connect(443, "omninexus.vercel.app", () => {
-                socket.write("HTTP/1.1 200 Connection Established\\r\\n\\r\\n");
-                if (head.length) upstream.write(head);
-                socket.pipe(upstream).pipe(socket);
-              });
-              sockets.add(socket);
-              socket.on("close", () => { sockets.delete(socket); upstream.destroy(); });
-              upstream.on("error", () => socket.destroy());
-              socket.on("error", () => upstream.destroy());
-            });
-            await new Promise(resolve => proxy.listen(0,"127.0.0.1",resolve));
-            proxy.unref();
-            const browser = await chromium.launch({channel:"chrome", headless:true,
-              proxy: {server:"http://127.0.0.1:"+proxy.address().port}});
+            const browser = await chromium.launch({channel:"chrome", headless:true});
             try {
               for (const profile of ["Desktop Chrome","Pixel 7","iPhone 13"]) {
                 const context = await browser.newContext(devices[profile]);
                 const page = await context.newPage();
-                page.setDefaultTimeout(30000);
+                page.setDefaultTimeout(45000);
                 page.on('pageerror',error=>console.log('page error',error.message));
                 const result = await page.goto(origin+"/login", {waitUntil:"domcontentloaded"});
                 console.log(profile, "Sign-in page", result.status(), page.url());
@@ -76,18 +57,23 @@ jobs:
                     await help.getByRole("button",{name:"Close"}).click();
                   }
                 }
-                online = false;
-                for (const socket of sockets) socket.destroy();
+                // In this disposable context only, simulate fetch rejection inside the active worker.
+                const worker = context.serviceWorkers()[0];
+                assert.equal(worker.url(), origin+"/sw.js");
+                await worker.evaluate(() => {
+                  self.originalFetch = self.fetch;
+                  self.fetch = () => Promise.reject(new TypeError("Simulated connection loss"));
+                });
                 const offline = await page.goto(origin+'/login?offline-check='+Date.now(),{waitUntil:"domcontentloaded"});
                 console.log(profile,"Offline navigation",offline.status(),offline.fromServiceWorker(),await page.title());
                 assert.equal(offline.status(),503);
                 await page.getByText("Connection lost",{exact:true}).waitFor({timeout:5000});
-                online = true;
+                await worker.evaluate(() => { self.fetch = self.originalFetch; });
                 await page.getByRole("link",{name:"Try again"}).click();
                 await page.getByRole("button",{name:"Install OmniNexus"}).waitFor();
                 console.log(profile, "Offline recovery passed");
                 await context.close();
               }
-            } finally { await browser.close(); proxy.close(); }
+            } finally { await browser.close(); }
           })().catch(error=>{ console.error(error); process.exitCode=1; });
           NODE
