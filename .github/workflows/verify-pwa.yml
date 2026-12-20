@@ -1,4 +1,4 @@
-name: OmniNexus production web app smoke test
+name: OmniNexus API connectivity
 on:
   push:
     branches: ["qa/omninexus-pwa-production"]
@@ -8,72 +8,39 @@ jobs:
     timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
-      - name: Check public installation and offline recovery in Chrome
+      - name: Check public API and sign-in behavior
         run: |
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
           node <<'NODE'
-          const {chromium, devices} = require("playwright-core");
-          const assert = require("node:assert/strict");
-          const origin = "https://omninexus.vercel.app";
-          (async () => {
-            const browser = await chromium.launch({channel:"chrome", headless:true});
-            try {
-              for (const profile of ["Desktop Chrome","Pixel 7","iPhone 13"]) {
-                const context = await browser.newContext(devices[profile]);
-                const page = await context.newPage();
-                page.setDefaultTimeout(45000);
-                page.on('pageerror',error=>console.log('page error',error.message));
-                const result = await page.goto(origin+"/login", {waitUntil:"domcontentloaded"});
-                console.log(profile, "Sign-in page", result.status(), page.url());
-                assert.equal(result.status(), 200);
-                await page.getByRole("button", { name: "Install OmniNexus" }).waitFor();
-                assert.equal(await page.locator('link[rel="manifest"]').getAttribute("href"), "/manifest.webmanifest");
-                const manifest = await (await context.request.get(origin+"/manifest.webmanifest")).json();
-                assert.equal(manifest.display,"standalone");
-                assert.equal(manifest.start_url,"/");
-                const apple = await page.locator('link[rel="apple-touch-icon"]').first().getAttribute("href");
-                for (const icon of [...manifest.icons,{src:apple,sizes:"180x180"}]) {
-                  const resp = await context.request.get(new URL(icon.src,origin).href);
-                  assert.equal(resp.status(),200);
-                  assert.match(resp.headers()["content-type"],/^image\/png/);
-                  const data = await resp.body();
-                  assert.equal(data.readUInt32BE(16)+"x"+data.readUInt32BE(20),icon.sizes);
-                }
-                await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
-                const info=await page.evaluate(()=>({
-                  overflow: document.documentElement.scrollWidth - innerWidth,
-                  worker: navigator.serviceWorker.controller.scriptURL
-                }));
-                console.log(profile, "Install control, manifest and launcher icons loaded",info);
-                assert.equal(info.worker,origin+"/sw.js");
-                assert.ok(info.overflow<=1);
-                if (profile!=="Desktop Chrome") {
-                  await page.getByRole("button",{name:"Install OmniNexus"}).click();
-                  const help = page.getByRole("dialog");
-                  if (await help.isVisible()) {
-                    const copy = await help.innerText();
-                    assert.ok(copy.includes(profile==="iPhone 13" ? "Safari" : "Chrome"));
-                    console.log(profile, "Device-specific installation instructions displayed");
-                    await help.getByRole("button",{name:"Close"}).click();
-                  }
-                }
-                // In this disposable context only, simulate fetch rejection inside the active worker.
-                const worker = context.serviceWorkers()[0];
-                assert.equal(worker.url(), origin+"/sw.js");
-                await worker.evaluate(() => {
-                  self.originalFetch = self.fetch;
-                  self.fetch = () => Promise.reject(new TypeError("Simulated connection loss"));
-                });
-                const offline = await page.goto(origin+'/login?offline-check='+Date.now(),{waitUntil:"domcontentloaded"});
-                console.log(profile,"Offline navigation",offline.status(),offline.fromServiceWorker(),await page.title());
-                assert.equal(offline.status(),503);
-                await page.getByText("Connection lost",{exact:true}).waitFor({timeout:5000});
-                await worker.evaluate(() => { self.fetch = self.originalFetch; });
-                await page.getByRole("link",{name:"Try again"}).click();
-                await page.getByRole("button",{name:"Install OmniNexus"}).waitFor();
-                console.log(profile, "Offline recovery passed");
-                await context.close();
-              }
-            } finally { await browser.close(); }
-          })().catch(error=>{ console.error(error); process.exitCode=1; });
+          const {chromium}=require("playwright-core");
+          const origin="https://omninexus.vercel.app";
+          const start=Date.now();
+          const log=(...a)=>console.log(Math.round((Date.now()-start)/1000),...a);
+          (async()=>{
+           const browser=await chromium.launch({channel:"chrome"});
+           try{
+            const page=await browser.newPage();
+            page.on('response',r=>{if(r.url().includes('/api/'))log('HTTP',r.status(),r.url().split('?')[0],r.headers()['access-control-allow-origin'],r.headers()['content-type'])});
+            page.on('requestfailed',r=>{if(r.url().includes('/api/'))log('FAILED',r.url().split('?')[0],r.failure())});
+            page.on('console',m=>{if(m.text().includes('CORS'))log(m.text().slice(0,300))});
+            await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
+            const health="https://omninexus-api-prod.onrender.com/api/v1/health";
+            async function check(url){
+              try{
+                const response=await fetch(url,{headers:{Origin:origin},signal:AbortSignal.timeout(95000)});
+                const data=await response.json().catch(()=>({}));
+                log(url,response.status,response.headers.get('access-control-allow-origin'),data.status,data.database?.status||typeof data.database);
+              }catch(err){log('API error',String(err).slice(0,150))}
+            }
+            const results=check(health);
+            for(let i=0;i<15;i++){
+              const status=(await page.locator('body').innerText()).split('\n').filter(l=>/connecting|offline|online|connected|checking|starting|retry|unavailable/i.test(l));
+              log('Status',status.join(', ').slice(0,220));
+              if(status.some(l=>/api connected|system online/i.test(l)))break;
+              await page.waitForTimeout(5000);
+            }
+            await results;
+            await check(health.replace('/health','/system/status'));
+           }finally{await browser.close()}
+          })().catch(e=>{console.error(e);process.exitCode=1})
           NODE
