@@ -22,15 +22,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex h-16 max-w-[1500px] items-center justify-between px-4 sm:px-6">
           <Link href="/" className="flex items-center gap-3">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-cyan-400/20 bg-cyan-400/10 text-cyan-300"><BriefcaseBusiness size={18}/></span>
-            <span><span className="block text-sm font-black tracking-wide">OmniNexus</span><span className="block text-[11px] text-slate-500">Career & Workforce Intelligence</span></span>
+            <span><span className="block text-sm font-black tracking-wide">OmniNexus</span><span className="hidden sm:block text-[11px] text-slate-500">Career & Workforce Intelligence</span></span>
           </Link>
-          <nav aria-label="Module navigation" className="hidden items-center gap-2 lg:flex">
+          <nav aria-label="Module navigation" className="hidden items-center gap-2 2xl:flex">
             {items.map(({href,label,icon:Icon}) => {
               const active = pathname === href || (href !== "/" && pathname.startsWith(href));
               return <Link key={href} href={href} aria-current={active ? "page" : undefined} className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${active ? "bg-cyan-400 text-slate-950" : "text-slate-400 hover:bg-slate-800 hover:text-white"}`}><Icon size={14}/>{label}</Link>;
             })}
           </nav>
-          <Link href="/ai-assistant" className="flex items-center gap-2 rounded-lg border border-cyan-400/20 px-3 py-2 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50"><Sparkles size={14}/> AI Assistant</Link>
+          <Link href="/ai-assistant" aria-label="AI Assistant" className="flex min-h-11 items-center gap-2 rounded-lg border border-cyan-400/20 px-3 py-2 text-xs font-semibold text-cyan-200 hover:border-cyan-400/50"><Sparkles size={14}/> <span className="hidden sm:inline">AI Assistant</span></Link>
         </div>
       </header>
       <main>{children}</main>

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ArrowUpRight, BrainCircuit, Database, Network, Radar, Sparkles, TrendingUp, Users, Zap } from "lucide-react";
 import { apiUrl } from "@/lib/api";
+import InstallApp from "@/components/InstallApp";
 import AppShell from "@/components/AppShell";
 
 type Snapshot = {
@@ -48,6 +49,7 @@ export default function HomePage() {
         <div className="mt-8 flex flex-wrap gap-3">
          <Link href="/career-simulator" className="flex items-center gap-2 rounded-xl bg-cyan-400 px-5 py-3 text-sm font-bold text-slate-950 hover:bg-cyan-300">Start Career Simulation <ArrowUpRight size={16}/></Link>
          <Link href="/observatory" className="flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-5 py-3 text-sm font-semibold text-slate-300 hover:text-white">Open Observatory <Radar size={16}/></Link>
+         <InstallApp />
         </div>
        </div>
        <div className="rounded-2xl border border-slate-800 bg-slate-950/60 p-6">
