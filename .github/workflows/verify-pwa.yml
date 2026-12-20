@@ -12,15 +12,9 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
           node <<'NODE'
-          const root='https://omninexus-api-prod.onrender.com';
-          const origin='https://omninexus.vercel.app';
-          async function probe(path,method="GET") {
-            const start=Date.now();
-            try {
-              const resp=await fetch(root+path,{method,headers:{origin,accept:"application/json",...(method==="OPTIONS"?{"access-control-request-method":"POST","access-control-request-headers":"content-type"}:{})},signal:AbortSignal.timeout(35000)});
-              console.log(method,path,resp.status,Date.now()-start,"ms",resp.headers.get('content-type'),resp.headers.get("access-control-allow-origin"),resp.headers.get('x-render-routing'));
-              const obj=await resp.json().catch(()=>({}));console.log(path,obj.status,obj.service,obj.version,obj.checks?.database_query);
-            }catch(e){console.log(method,path,e.message,e.cause?.code)}
-          }
-          Promise.all([probe('/'),probe('/api/v1/health'),probe('/api/v1/auth/login','OPTIONS'),probe('/api/v1/system/status')]);
+          const {execFile}=require('node:child_process');
+          execFile('curl',['-sS','--connect-timeout','10','--max-time','145','-H','Accept: application/json','-H','Origin: https://omninexus.vercel.app','-o','/tmp/health.json','-D','-','-w','HTTP %{http_code} DNS %{time_namelookup} TLS %{time_appconnect} FIRST %{time_starttransfer} Total %{time_total}\\n','https://omninexus-api-prod.onrender.com/api/v1/health'],{timeout:150000},(err,out,stderr)=>{
+          console.log(out.split('\n').filter(line=>/^(HTTP|content-type:|access-control-allow-origin:|x-render-|cf-cache-status|server:|retry-after:)/i.test(line)).join('\n'),stderr.slice(0,200));
+          try{const body=require('fs').readFileSync('/tmp/health.json','utf8');try{const data=JSON.parse(body);console.log(data.status,data.service,data.database==='online')}catch{console.log('page',body.match(/<title>(.*?)<\/title>/i)?.[1]?.slice(0,90))}}catch{}
+          });
           NODE
