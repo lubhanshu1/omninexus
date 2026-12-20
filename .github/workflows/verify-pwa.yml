@@ -1,0 +1,70 @@
+name: OmniNexus production web app smoke test
+on:
+  push:
+    branches: ["qa/omninexus-pwa-production"]
+permissions: {}
+jobs:
+  verify:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check public installation and offline recovery in Chrome
+        run: |
+          npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          node <<'NODE'
+          const {chromium, devices} = require("playwright-core");
+          const assert = require("node:assert/strict");
+          const origin = "https://omninexus.vercel.app";
+          (async () => {
+            const browser = await chromium.launch({channel:"chrome", headless:true});
+            try {
+              for (const profile of ["Desktop Chrome","Pixel 7","iPhone 13"]) {
+                const context = await browser.newContext(devices[profile]);
+                const page = await context.newPage();
+                page.setDefaultTimeout(15000);
+                const result = await page.goto(origin+"/login", {waitUntil:"domcontentloaded"});
+                console.log(profile, "Sign-in page", result.status(), page.url());
+                assert.equal(result.status(), 200);
+                await page.getByRole("button", { name: "Install OmniNexus" }).waitFor();
+                assert.equal(await page.locator('link[rel="manifest"]').getAttribute("href"), "/manifest.webmanifest");
+                const manifest = await (await context.request.get(origin+"/manifest.webmanifest")).json();
+                assert.equal(manifest.display,"standalone");
+                assert.equal(manifest.start_url,"/");
+                const apple = await page.locator('link[rel="apple-touch-icon"]').first().getAttribute("href");
+                for (const icon of [...manifest.icons,{src:apple,sizes:"180x180"}]) {
+                  const resp = await context.request.get(new URL(icon.src,origin).href);
+                  assert.equal(resp.status(),200);
+                  assert.match(resp.headers()["content-type"],/^image\/png/);
+                  const data = await resp.body();
+                  assert.equal(data.readUInt32BE(16)+"x"+data.readUInt32BE(20),icon.sizes);
+                }
+                await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+                const info=await page.evaluate(()=>({
+                  overflow: document.documentElement.scrollWidth - innerWidth,
+                  worker: navigator.serviceWorker.controller.scriptURL
+                }));
+                console.log(profile, "Install control, manifest and launcher icons loaded",info);
+                assert.equal(info.worker,origin+"/sw.js");
+                assert.ok(info.overflow<=1);
+                if (profile!=="Desktop Chrome") {
+                  await page.getByRole("button",{name:"Install OmniNexus"}).click();
+                  const help = page.getByRole("dialog");
+                  if (await help.isVisible()) {
+                    const copy = await help.innerText();
+                    assert.ok(copy.includes(profile==="iPhone 13" ? "Safari" : "Chrome"));
+                    console.log(profile, "Device-specific installation instructions displayed");
+                    await help.getByRole("button",{name:"Close"}).click();
+                  }
+                }
+                await context.setOffline(true);
+                await page.reload({waitUntil:"domcontentloaded"});
+                await page.getByText("Connection lost",{exact:true}).waitFor();
+                await context.setOffline(false);
+                await page.getByRole("link",{name:"Try again"}).click();
+                await page.getByRole("button",{name:"Install OmniNexus"}).waitFor();
+                console.log(profile, "Offline recovery passed");
+                await context.close();
+              }
+            } finally { await browser.close(); }
+          })().catch(error=>{ console.error(error); process.exitCode=1; });
+          NODE
