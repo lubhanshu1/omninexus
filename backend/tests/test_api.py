@@ -325,3 +325,37 @@ def test_system_status_reports_database_online(client):
     payload = response.json()
     assert payload["status"] == "online"
     assert payload["checks"]["database_query"] is True
+
+
+def test_database_startup_failure_recovers_without_restart(monkeypatch):
+    import time
+    from sqlalchemy.exc import OperationalError
+    from app import main
+
+    attempts = []
+
+    def initialize():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise OperationalError("startup", {}, Exception("temporary failure"))
+
+    monkeypatch.setattr(main, "ensure_database_schema", initialize)
+    origin = "https://omninexus.vercel.app"
+    with TestClient(app) as test_client:
+        assert test_client.get("/").status_code == 200
+        unavailable = test_client.get("/api/v1/health", headers={"Origin": origin})
+        assert unavailable.status_code == 503
+        assert unavailable.json()["status"] == "starting"
+        assert unavailable.headers["access-control-allow-origin"] == origin
+        assert test_client.post("/api/v1/auth/login", json={}).status_code == 503
+        preflight = test_client.options("/api/v1/auth/login", headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        })
+        assert preflight.status_code == 200
+        end = time.monotonic() + 8
+        while not app.state.schema_ready and time.monotonic() < end:
+            time.sleep(0.05)
+        assert len(attempts) == 2
+        assert test_client.get("/api/v1/health").json()["status"] == "healthy"

@@ -1,5 +1,7 @@
 "use client";
 
+import { useApiHealth } from "@/lib/useApiHealth";
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -308,9 +310,8 @@ export default function Observatory() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [lastUpdated, setLastUpdated] = useState("just now");
-  const [apiStatus, setApiStatus] = useState<"online" | "offline" | "checking">("checking");
-  const [apiLatency, setApiLatency] = useState<number | null>(null);
-  const [apiVersion, setApiVersion] = useState("—");
+  const { state: apiStatus, latency: apiLatency, payload, recheck: checkSystem } = useApiHealth("system/status");
+  const apiVersion = String(payload?.version ?? "—");
 
   type ObservatorySnapshot = {
     market?: {
@@ -360,6 +361,7 @@ export default function Observatory() {
       if (!response.ok) throw new Error(`Snapshot request failed: ${response.status}`);
       const data = (await response.json()) as ObservatorySnapshot;
       setSnapshot(data);
+      setLastUpdated("just now");
     } catch (error) {
       setSnapshotError(error instanceof Error ? error.message : "Snapshot unavailable");
     }
@@ -418,26 +420,6 @@ export default function Observatory() {
     } catch {}
   }, [compactMode]);
 
-  const checkSystem = useCallback(async () => {
-    const started = performance.now();
-    try {
-      setApiStatus("checking");
-      const response = await fetch(`${API_BASE}/api/v1/system/status`, {
-        method: "GET",
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error("System status unavailable");
-      const data = await response.json();
-      setApiLatency(Math.round(performance.now() - started));
-      setApiVersion(String(data.version ?? "—"));
-      setApiStatus("online");
-      setLastUpdated("just now");
-    } catch {
-      setApiLatency(null);
-      setApiStatus("offline");
-    }
-  }, []);
-
   const handleRefresh = () => {
     if (refreshing) return;
     setRefreshing(true);
@@ -447,14 +429,12 @@ export default function Observatory() {
   };
 
   useEffect(() => {
-    void checkSystem();
     void loadSnapshot();
     const interval = window.setInterval(() => {
-      void checkSystem();
-      void loadSnapshot();
+      if (!document.hidden) void loadSnapshot();
     }, 30000);
     return () => window.clearInterval(interval);
-  }, [checkSystem, loadSnapshot]);
+  }, [loadSnapshot]);
 
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView({

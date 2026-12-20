@@ -1,5 +1,7 @@
 "use client";
 
+import { useApiHealth } from "@/lib/useApiHealth";
+
 import {
   useCallback,
   useEffect,
@@ -509,8 +511,7 @@ export default function OmniNexusDashboard() {
   const [isAnalyzing, setIsAnalyzing] =
     useState(false);
 
-  const [apiStatus, setApiStatus] =
-    useState<ApiStatus>("checking");
+  const { state: apiStatus, recheck: checkBackend, latency: healthLatency } = useApiHealth();
 
   const [latency, setLatency] =
     useState<number | null>(null);
@@ -621,51 +622,6 @@ export default function OmniNexusDashboard() {
       setArtifactTick((v) => v + 1);
     }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
-
-  /* =======================================================
-     BACKEND HEALTH
-  ======================================================= */
-
-  const checkBackend = useCallback(async () => {
-    const started = performance.now();
-
-    setApiStatus("checking");
-
-    try {
-      const response = await fetch(
-        `${API_URL}/api/v1/health`,
-        {
-          method: "GET",
-          cache: "no-store",
-}
-      );
-
-      const elapsed = Math.round(
-        performance.now() - started
-      );
-
-      setLatency(elapsed);
-
-      if (!response.ok) {
-        throw new Error(
-          `Backend unavailable: ${response.status}`
-        );
-      }
-
-      setApiStatus("online");
-    } catch (error) {
-      console.error(
-        "OmniNexus backend health error:",
-        error
-      );
-
-      setLatency(
-        Math.round(performance.now() - started)
-      );
-
-      setApiStatus("offline");
-    }
   }, []);
 
   /* =======================================================
@@ -793,16 +749,6 @@ const started = performance.now();
   ]);
 
   /* =======================================================
-     INITIAL HEALTH CHECK
-  ======================================================= */
-
-  useEffect(() => {
-    checkBackend();
-    const interval = window.setInterval(checkBackend, 10000);
-    return () => window.clearInterval(interval);
-  }, [checkBackend]);
-
-  /* =======================================================
      INITIAL / AUTOMATIC ANALYSIS
   ======================================================= */
 
@@ -917,7 +863,7 @@ const started = performance.now();
 
         setResumeText("");
 
-        setApiStatus("online");
+        if (apiStatus !== "online") void checkBackend();
       } else {
         setParseMessage(
           data.message ||
@@ -1190,7 +1136,7 @@ ${new Date().toLocaleString()}
             <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-[#07111d]/90 px-3 py-2">
               <StatusDot status={apiStatus} />
               <span className="text-[9px] font-black uppercase tracking-wider text-slate-400">{apiStatus === "online" ? "API ONLINE" : apiStatus === "offline" ? "API OFFLINE" : "CHECKING"}</span>
-              <span className="border-l border-slate-800 pl-2 font-mono text-[9px] text-slate-600">{latency !== null ? `${latency}ms` : "--"}</span>
+              <span className="border-l border-slate-800 pl-2 font-mono text-[9px] text-slate-600">{healthLatency !== null ? `${healthLatency}ms` : "--"}</span>
             </div>
             <div className="flex items-center gap-2 rounded-xl border border-emerald-500/15 bg-emerald-500/[0.04] px-3 py-2 font-mono text-[9px] text-emerald-400"><Clock3 size={12} /> {liveClock ? liveClock.toLocaleTimeString() : "--:--:--"}</div>
             <button onClick={() => { checkBackend(); fetchGraph(); }} disabled={isAnalyzing} className="flex items-center gap-2 rounded-xl border border-slate-800 bg-[#07111d] px-3 py-2 text-[9px] font-black uppercase tracking-wider text-slate-400 hover:border-cyan-500/30 hover:text-cyan-400 disabled:opacity-50"><RefreshCw size={13} className={isAnalyzing ? "animate-spin" : ""} /> Refresh Intelligence</button>
