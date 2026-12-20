@@ -1,11 +1,16 @@
 ﻿"use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { apiUrl, getStoredToken } from "@/lib/api";
 import {
   Activity,
+  House,
+  Menu,
+  TrendingUp,
+  Zap,
+  X,
   BrainCircuit,
   BriefcaseBusiness,
   Database,
@@ -55,6 +60,7 @@ const navItems = [
 ];
 
 export default function FloatingNav() {
+  const menu = useRef<HTMLDialogElement>(null);
   const pathname = usePathname();
   const router = useRouter();
   const [isAdmin, setIsAdmin] = useState(false);
@@ -107,10 +113,56 @@ export default function FloatingNav() {
     return null;
   }
 
+  const primary = [
+    { name: "Home", shortName: "Home", path: "/", icon: House },
+    ...navItems.slice(0, 2),
+  ];
+  const remaining = [
+    ...navItems.slice(2).filter(item => item.path !== "/database" || isAdmin),
+    { name: "Skill Intelligence", path: "/skill-intelligence", icon: TrendingUp },
+    { name: "Future Shock Lab", path: "/future-lab", icon: Zap },
+  ];
+
   return (
+    <>
+    <nav aria-label="Mobile navigation" className="omni-mobile">
+      {primary.map(({ path, name, shortName, icon: Icon }) => (
+        <Link key={path} href={path} aria-label={name} aria-current={pathname === path ? "page" : undefined}>
+          <Icon size={19} />
+          {shortName}
+        </Link>
+      ))}
+      <button type="button" onClick={() => menu.current?.showModal()} aria-haspopup="dialog"
+        data-active={remaining.some(item => item.path === pathname)}>
+        <Menu size={19} /> More
+      </button>
+    </nav>
+    <dialog ref={menu} className="omni-dialog" aria-labelledby="modules-heading">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 id="modules-heading" className="text-xl">More tools</h2>
+        <button className="omni-close" aria-label="Close" onClick={() => menu.current?.close()}>
+          <X size={20} />
+        </button>
+      </div>
+      <nav aria-label="Other modules" className="grid gap-1">
+        {remaining.map(({ path, name, icon: Icon }) => (
+          <Link key={path} href={path} onClick={() => menu.current?.close()}
+            aria-current={pathname === path ? "page" : undefined}
+            className="flex min-h-12 items-center gap-3 rounded-xl px-3 hover:bg-slate-800 aria-[current=page]:bg-cyan-400/10">
+            <Icon size={18} className="text-cyan-300" /> {name}
+          </Link>
+        ))}
+      </nav>
+      <button type="button" onClick={() => { menu.current?.close(); void handleLogout(); }}
+        className="mt-3 flex min-h-12 w-full items-center gap-3 border-t border-slate-700 px-3 text-rose-300">
+        <LogOut size={18} /> Sign out
+      </button>
+    </dialog>
     <nav
       aria-label="OmniNexus global navigation"
       className="
+        hidden
+        xl:block
         fixed
         bottom-5
         left-1/2
@@ -145,7 +197,7 @@ export default function FloatingNav() {
             OMNINEXUS HOME / SYSTEM BUTTON
         ========================================================= */}
         <Link
-          href="/career-simulator"
+          href="/"
           className="
             flex
             h-11
@@ -207,6 +259,7 @@ export default function FloatingNav() {
 
             return (
               <Link
+                aria-label={item.name}
                 key={item.path}
                 href={item.path}
                 aria-current={isActive ? "page" : undefined}
@@ -412,5 +465,6 @@ export default function FloatingNav() {
         </button>
       </div>
     </nav>
+    </>
   );
 }

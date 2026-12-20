@@ -441,3 +441,88 @@ html[data-theme="light"] [class*="text-slate-600"] {
 html[data-theme="light"] [class*="text-slate-700"] {
   color: #334155 !important;
 }
+
+/* Keep controls clear of camera cutouts and the home indicator. */
+body {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.omni-install, .omni-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .55rem;
+  min-height: 44px;
+  padding: 0 .95rem;
+  border: 1px solid #22d3ee55;
+  border-radius: .8rem;
+  background: #0a2436;
+  color: #a5f3fc;
+  font-size: .875rem;
+  font-weight: 600;
+}
+.omni-close { width: 44px; padding: 0; border-radius: 50%; }
+.omni-install:hover, .omni-close:hover { background: #123952; }
+.omni-dialog {
+  margin: auto;
+  width: min(25rem, 92vw);
+  max-height: 85dvh;
+  padding: 1.4rem;
+  border: 1px solid #2a4059;
+  border-radius: 1.5rem;
+  background: #091525;
+  color: #f8fafc;
+  overscroll-behavior: contain;
+}
+.omni-dialog::backdrop { background: #020812cf; }
+body:has(.omni-dialog[open]) { overflow: hidden; }
+.omni-mobile { display: none; }
+@media (width < 80rem) {
+  body:has(.omni-mobile) {
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+  .omni-mobile {
+    position: fixed;
+    z-index: 9999;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding: .45rem max(.5rem, env(safe-area-inset-right))
+      calc(.45rem + env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
+    border-top: 1px solid #243649;
+    background: #07111ff7;
+    color: #b8c7da;
+  }
+  .omni-mobile > * {
+    display: flex;
+    flex-direction: column;
+    gap: .25rem;
+    align-items: center;
+    justify-content: center;
+    min-height: 52px;
+    border-radius: .875rem;
+    font-size: .75rem;
+    font-weight: 600;
+  }
+  .omni-mobile :is([aria-current="page"], [data-active="true"]) {
+    color: #67e8f9;
+    background: #113042;
+  }
+}
+@media (display-mode: standalone) {
+  .omni-install { display: none; }
+}
+
+html[data-theme="light"] :is(.omni-mobile, .omni-dialog) {
+  background: #fff;
+  color: #0f2438;
+  border-color: #cbd5e1;
+}
+html[data-theme="light"] :is(.omni-install, .omni-close, .omni-mobile [aria-current="page"], .omni-mobile [data-active="true"]) {
+  background: #cffafe;
+  color: #155e75;
+}
+html[data-theme="light"] .omni-dialog button.text-rose-300 { color: #be123c; }

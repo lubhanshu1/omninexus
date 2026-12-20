@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import InstallApp from "@/components/InstallApp";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -1241,15 +1242,18 @@ export default function Login() {
             <div className="mb-8">
               <div className="flex items-start justify-between gap-6">
                 <div>
-                  <div className="mb-3 flex items-center gap-2">
-                    <Zap
-                      size={13}
-                      className="text-indigo-400"
-                    />
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Zap
+                        size={13}
+                        className="text-indigo-400"
+                      />
 
-                    <p className="text-xs font-bold uppercase tracking-[0.22em] text-indigo-400">
-                      Secure Access Layer
-                    </p>
+                      <p className="text-xs font-bold uppercase tracking-[0.22em] text-indigo-400">
+                        Secure Access Layer
+                      </p>
+                    </div>
+                    <InstallApp />
                   </div>
 
                   <h2 className="text-3xl font-black text-white sm:text-4xl">
