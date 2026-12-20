@@ -12,35 +12,15 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
           node <<'NODE'
-          const {chromium}=require("playwright-core");
-          const origin="https://omninexus.vercel.app";
-          const start=Date.now();
-          const log=(...a)=>console.log(Math.round((Date.now()-start)/1000),...a);
-          (async()=>{
-           const browser=await chromium.launch({channel:"chrome"});
-           try{
-            const page=await browser.newPage();
-            page.on('response',r=>{if(r.url().includes('/api/'))log('HTTP',r.status(),r.url().split('?')[0],r.headers()['access-control-allow-origin'],r.headers()['content-type'])});
-            page.on('requestfailed',r=>{if(r.url().includes('/api/'))log('FAILED',r.url().split('?')[0],r.failure())});
-            page.on('console',m=>{if(m.text().includes('CORS'))log(m.text().slice(0,300))});
-            await page.goto(origin+'/login',{waitUntil:'domcontentloaded'});
-            const health="https://omninexus-api-prod.onrender.com/api/v1/health";
-            async function check(url){
-              try{
-                const response=await fetch(url,{headers:{Origin:origin},signal:AbortSignal.timeout(95000)});
-                const data=await response.json().catch(()=>({}));
-                log(url,response.status,response.headers.get('access-control-allow-origin'),data.status,data.database?.status||typeof data.database);
-              }catch(err){log('API error',String(err).slice(0,150))}
-            }
-            const results=check(health);
-            for(let i=0;i<15;i++){
-              const status=(await page.locator('body').innerText()).split('\n').filter(l=>/connecting|offline|online|connected|checking|starting|retry|unavailable/i.test(l));
-              log('Status',status.join(', ').slice(0,220));
-              if(status.some(l=>/api connected|system online/i.test(l)))break;
-              await page.waitForTimeout(5000);
-            }
-            await results;
-            await check(health.replace('/health','/system/status'));
-           }finally{await browser.close()}
-          })().catch(e=>{console.error(e);process.exitCode=1})
+          const root='https://omninexus-api-prod.onrender.com';
+          const origin='https://omninexus.vercel.app';
+          async function probe(path,method="GET") {
+            const start=Date.now();
+            try {
+              const resp=await fetch(root+path,{method,headers:{origin,accept:"application/json",...(method==="OPTIONS"?{"access-control-request-method":"POST","access-control-request-headers":"content-type"}:{})},signal:AbortSignal.timeout(35000)});
+              console.log(method,path,resp.status,Date.now()-start,"ms",resp.headers.get('content-type'),resp.headers.get("access-control-allow-origin"),resp.headers.get('x-render-routing'));
+              const obj=await resp.json().catch(()=>({}));console.log(path,obj.status,obj.service,obj.version,obj.checks?.database_query);
+            }catch(e){console.log(method,path,e.message,e.cause?.code)}
+          }
+          Promise.all([probe('/'),probe('/api/v1/health'),probe('/api/v1/auth/login','OPTIONS'),probe('/api/v1/system/status')]);
           NODE
