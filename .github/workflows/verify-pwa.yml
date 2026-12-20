@@ -12,9 +12,89 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
           node <<'NODE'
-          const {execFile}=require('node:child_process');
-          execFile('curl',['-sS','--connect-timeout','10','--max-time','145','-H','Accept: application/json','-H','Origin: https://omninexus.vercel.app','-o','/tmp/health.json','-D','-','-w','HTTP %{http_code} DNS %{time_namelookup} TLS %{time_appconnect} FIRST %{time_starttransfer} Total %{time_total}\\n','https://omninexus-api-prod.onrender.com/api/v1/health'],{timeout:150000},(err,out,stderr)=>{
-          console.log(out.split('\n').filter(line=>/^(HTTP|content-type:|access-control-allow-origin:|x-render-|cf-cache-status|server:|retry-after:)/i.test(line)).join('\n'),stderr.slice(0,200));
-          try{const body=require('fs').readFileSync('/tmp/health.json','utf8');try{const data=JSON.parse(body);console.log(data.status,data.service,data.database==='online')}catch{console.log('page',body.match(/<title>(.*?)<\/title>/i)?.[1]?.slice(0,90))}}catch{}
-          });
+          const assert=require("node:assert/strict");
+          const {chromium,devices}=require("playwright-core");
+          const site="https://omninexus.vercel.app/login",api="https://omninexus-api-prod.onrender.com/api/v1";
+          const origin="https://omninexus.vercel.app";
+          const headers={"access-control-allow-origin":origin,"access-control-allow-headers":"content-type","access-control-allow-methods":"GET, POST, OPTIONS"};
+          async function check(){
+           const browser=await chromium.launch({channel:"chrome"});
+           try{
+            const page=await browser.newPage(devices["Pixel 7"]);
+            page.setDefaultTimeout(12000);
+            let stage="slow",checks=0,posts=0,release;
+            const delay=new Promise(resolve=>release=resolve);
+            await page.route(api+"/**", async route=>{
+              const r=route.request();
+              if(r.method()==="OPTIONS")return route.fulfill({status:204,headers});
+              if(r.url()===api+"/auth/login"){
+                 posts++;
+                 return route.fulfill({status:503,headers,json:{detail:"Server is starting. Try again shortly."}});
+              }
+              if(r.url()!==api+"/health")return route.abort();
+              checks++;
+              if(stage==="slow")await delay;
+              if(stage==="html")return route.fulfill({headers,contentType:'text/html',body:'<title>Waking up</title>'});
+              if(stage==="down")return route.fulfill({status:503,headers,json:{status:"starting"}});
+              return route.fulfill({status:200,headers,json:{status:"healthy",database:"online",service:"OmniNexus"}});
+            });
+            await page.goto(site,{waitUntil:'domcontentloaded'});
+            for(let n=0; n<10 && !(await page.locator('[role="status"]').count()); n++) {
+              await page.waitForTimeout(5000); checks=0;
+              await page.reload({waitUntil:'domcontentloaded'});
+            }
+            const banner=page.locator('[role="status"]').filter({hasText:/server|connection|online/i}).first();
+            await banner.getByText(/taking longer/).waitFor();
+            await page.waitForTimeout(12000);
+            assert.equal(checks,1);
+            console.log('No overlap after 16 seconds');
+            stage="ok";release();
+            await banner.getByText('SYSTEM ONLINE').waitFor();
+            const retry=page.getByRole('button',{name:'RECHECK'});
+            stage="html";await retry.click();
+            await banner.getByText(/valid health check/).waitFor();
+            stage="down";await banner.getByText('CONNECTION UNAVAILABLE').waitFor();
+            console.log("Ignored HTML and detected database startup");
+            stage="ok";await banner.getByText('SYSTEM ONLINE').waitFor();
+            console.log("Automatic recovery confirmed");
+            await page.context().setOffline(true);
+            await banner.getByText(/device is offline/).waitFor();
+            await page.context().setOffline(false);
+            await banner.getByText('SYSTEM ONLINE').waitFor();
+            console.log('Reconnected on network restoration');
+            await page.locator('input[type=email]').fill('fixture@example.invalid');
+            await page.locator('#password').fill('test-fixture-only');
+            await page.locator('form button[type="submit"]').click();
+            await page.getByText('Server is starting. Try again shortly.').first().waitFor();
+            assert.equal(posts,1);
+            assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0);
+            console.log("Single intercepted authentication POST. No mobile overflow.");
+           }finally{await browser.close()}
+          }
+          const root="https://omninexus-api-prod.onrender.com";
+          async function live() {
+           const begin=Date.now();
+           const ping=async (path,opts={})=>{
+             const r=await fetch(root+path,{...opts,signal:AbortSignal.timeout(30000),headers:{Origin:"https://omninexus.vercel.app",Accept:"application/json",...opts.headers}});
+             const data=await r.json().catch(()=>({}));
+             console.log("Live request",path,r.status,Date.now()-begin,data.status,data.version,data.checks?.database_query,r.headers.get("access-control-allow-origin"));
+             assert.equal(r.status,200);
+             assert.equal(r.headers.get("access-control-allow-origin"),"https://omninexus.vercel.app");
+             return data;
+           };
+           const result=await ping("/api/v1/health");
+           assert.equal(result.status,"healthy");
+           const status=await ping("/api/v1/system/status");
+           assert.equal(status.checks?.database_query,true);
+           await ping("/api/v1/auth/login",{method:"OPTIONS",headers:{"Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"content-type"}});
+           assert.equal(status.version,"1.1.1");
+           const browser=await chromium.launch({channel:"chrome"});
+           try {
+             const page=await browser.newPage();
+             await page.goto(site,{waitUntil:"domcontentloaded"});
+             await page.getByText("SYSTEM ONLINE",{exact:true}).waitFor({timeout:25000});
+             console.log("Live sign-in reports SYSTEM ONLINE");
+           }finally{await browser.close()}
+          }
+          check().then(live).catch(e=>{console.error(e);process.exitCode=1})
           NODE
