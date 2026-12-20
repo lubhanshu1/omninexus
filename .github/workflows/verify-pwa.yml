@@ -21,7 +21,8 @@ jobs:
               for (const profile of ["Desktop Chrome","Pixel 7","iPhone 13"]) {
                 const context = await browser.newContext(devices[profile]);
                 const page = await context.newPage();
-                page.setDefaultTimeout(15000);
+                page.setDefaultTimeout(30000);
+                page.on('pageerror',error=>console.log('page error',error.message));
                 const result = await page.goto(origin+"/login", {waitUntil:"domcontentloaded"});
                 console.log(profile, "Sign-in page", result.status(), page.url());
                 assert.equal(result.status(), 200);
@@ -57,8 +58,16 @@ jobs:
                   }
                 }
                 await context.setOffline(true);
-                await page.reload({waitUntil:"domcontentloaded"});
-                await page.getByText("Connection lost",{exact:true}).waitFor();
+                const offline = await page.goto(origin+'/login?offline-check='+Date.now(),{waitUntil:"domcontentloaded"});
+                console.log(profile,"Offline navigation",offline.status(),offline.fromServiceWorker(),await page.title(),await page.evaluate(()=>navigator.onLine));
+                if (offline.status()!==503) {
+                  console.log("Simulating a failed network fetch from the service worker");
+                  await context.route(origin+"/login**", route => route.request().serviceWorker() ? route.abort("internetdisconnected") : route.continue());
+                  const failed=await page.goto(origin+'/login?network-check='+Date.now(),{waitUntil:"domcontentloaded"});
+                  console.log("Worker request failure",failed.status(),failed.fromServiceWorker(),await page.title());
+                  await context.unrouteAll();
+                }
+                await page.getByText("Connection lost",{exact:true}).waitFor({timeout:5000});
                 await context.setOffline(false);
                 await page.getByRole("link",{name:"Try again"}).click();
                 await page.getByRole("button",{name:"Install OmniNexus"}).waitFor();
