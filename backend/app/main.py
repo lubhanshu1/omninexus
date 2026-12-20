@@ -1,5 +1,8 @@
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 
+from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
@@ -23,78 +26,43 @@ from app.database import ensure_database_schema, get_db
 # OMNINEXUS STARTUP / SHUTDOWN LIFECYCLE
 # ============================================================
 
+logger = logging.getLogger("uvicorn.error")
+
+
+async def initialize_database() -> bool:
+    try:
+        await asyncio.to_thread(ensure_database_schema)
+        return True
+    except (OperationalError, PoolTimeout) as exc:
+        # Connection errors may include credentials. Keep details out of logs.
+        logger.warning("Database not ready (%s). Retrying startup.", type(exc).__name__)
+        return False
+
+
+async def recover_database(app: FastAPI):
+    delay = 3
+    while True:
+        await asyncio.sleep(delay)
+        if await initialize_database():
+            app.state.schema_ready = True
+            logger.info("OmniNexus database is ready")
+            return
+        delay = min(delay * 2, 60)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """
-    Application lifecycle manager.
-
-    Startup:
-        - Initializes database schema
-        - Verifies database availability
-
-    Shutdown:
-        - Gracefully closes the application
-    """
-
-    print()
-    print("=" * 70)
-    print("                 OMNINEXUS INTELLIGENCE API")
-    print("=" * 70)
-    print("INITIALIZING SYSTEM...")
-    print("-" * 70)
-
+    # Keep serving liveness and CORS while the database is waking up. Never
+    # process account requests before schema initialization has succeeded.
+    app.state.schema_ready = await initialize_database()
+    recovery = None if app.state.schema_ready else asyncio.create_task(recover_database(app))
     try:
-        # ----------------------------------------------------
-        # DATABASE INITIALIZATION
-        # ----------------------------------------------------
-
-        ensure_database_schema()
-
-        print("✓ Database schema      : READY")
-        from sqlalchemy.engine import make_url
-        safe_db_url = make_url(settings.DATABASE_URL).render_as_string(hide_password=True)
-        print(f"✓ Database URL         : {safe_db_url}")
-
-        # ----------------------------------------------------
-        # API CONFIGURATION
-        # ----------------------------------------------------
-
-        print("✓ Authentication       : ENABLED")
-        print("✓ JWT Security         : ENABLED")
-        print("✓ Career Intelligence  : ENABLED")
-        print("✓ Database Console     : ENABLED")
-        print("✓ CORS                 : CONFIGURED")
-
-        print("-" * 70)
-        print("OMNINEXUS STATUS       : ONLINE")
-        print("=" * 70)
-        print()
-
-    except Exception as exc:
-        print()
-        print("=" * 70)
-        print("OMNINEXUS STARTUP FAILURE")
-        print("=" * 70)
-        print("Database initialization failed:")
-        print(str(exc))
-        print("=" * 70)
-        print()
-
-        raise
-
-    yield
-
-    # ========================================================
-    # SHUTDOWN
-    # ========================================================
-
-    print()
-    print("=" * 70)
-    print("OMNINEXUS INTELLIGENCE API SHUTDOWN")
-    print("=" * 70)
-    print("System shutdown complete.")
-    print("=" * 70)
-    print()
+        yield
+    finally:
+        if recovery is not None:
+            recovery.cancel()
+            with suppress(asyncio.CancelledError):
+                await recovery
 
 
 # ============================================================
@@ -118,7 +86,7 @@ Core capabilities:
 • Authenticated database administration
 """,
 
-    version="1.1.0",
+    version="1.1.1",
 
     lifespan=lifespan,
 
@@ -147,6 +115,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 @app.middleware("http")
 async def request_size_guard(request: Request, call_next):
+    if request.url.path.startswith("/api/") and not getattr(request.app.state, "schema_ready", False):
+        return JSONResponse(
+            status_code=503,
+            content={"status": "starting", "detail": "Database is starting. Please try again shortly."},
+            headers={"Retry-After": "5", "Cache-Control": "no-store"},
+        )
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -312,7 +286,8 @@ async def root():
     tags=["system"],
     summary="Get OmniNexus system status",
 )
-async def system_status(db=Depends(get_db)):
+# Synchronous SQLAlchemy calls must run in FastAPI's worker pool.
+def system_status(db=Depends(get_db)):
     """
     Lightweight system status endpoint.
 

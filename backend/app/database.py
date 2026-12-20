@@ -14,8 +14,27 @@ if DATABASE_URL.startswith("postgres://"):
 if DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
 
-connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True)
+def database_engine(url: str):
+    parsed = make_url(url)
+    if parsed.get_backend_name() == "sqlite":
+        return create_engine(url, connect_args={"check_same_thread": False}, pool_pre_ping=True)
+    if parsed.get_backend_name() == "postgresql":
+        # Bound pool waits and dead network connections. Respect explicit URL settings.
+        defaults = {
+            "connect_timeout": 8,
+            "keepalives": 1,
+            "keepalives_idle": 15,
+            "keepalives_interval": 5,
+            "keepalives_count": 3,
+        }
+        return create_engine(
+            url, pool_pre_ping=True, pool_timeout=8, pool_recycle=300,
+            connect_args={k: v for k, v in defaults.items() if k not in parsed.query},
+        )
+    return create_engine(url, pool_pre_ping=True)
+
+
+engine = database_engine(DATABASE_URL)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 

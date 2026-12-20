@@ -1,7 +1,8 @@
 ﻿"use client";
 
 import InstallApp from "@/components/InstallApp";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useApiHealth } from "@/lib/useApiHealth";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity,
@@ -32,10 +33,6 @@ import {
 
 import { API_BASE_URL } from "@/lib/api";
 
-const IS_PRODUCTION_API = API_BASE_URL.includes("onrender.com");
-
-const HEALTH_ENDPOINT = `${API_BASE_URL}/api/v1/health`;
-
 const LOGIN_ENDPOINT = `${API_BASE_URL}/api/v1/auth/login`;
 
 const SIGNUP_ENDPOINT = `${API_BASE_URL}/api/v1/auth/signup`;
@@ -43,8 +40,6 @@ const SIGNUP_ENDPOINT = `${API_BASE_URL}/api/v1/auth/signup`;
 /* =========================================================
    TYPES
    ========================================================= */
-
-type HealthState = "checking" | "online" | "offline";
 
 type JsonValue =
   | string
@@ -55,12 +50,6 @@ type JsonValue =
   | { [key: string]: JsonValue };
 
 type ApiResponse = Record<string, JsonValue>;
-
-type HealthResponse = {
-  status?: string;
-  service?: string;
-  message?: string;
-};
 
 /* =========================================================
    SAFE API HELPERS
@@ -260,138 +249,23 @@ export default function Login() {
      BACKEND HEALTH
      ------------------------------------------------------- */
 
-  const [healthState, setHealthState] =
-    useState<HealthState>("checking");
-
-  const [healthMessage, setHealthMessage] =
-    useState("Connecting to OmniNexus API...");
-
-  const [healthService, setHealthService] =
-    useState("FastAPI Intelligence Layer");
-
-  /* =========================================================
-     BACKEND HEALTH CHECK
-     ========================================================= */
-
-  const checkBackendHealth = useCallback(
-    async () => {
-      setHealthState("checking");
-
-      setHealthMessage(
-        "Connecting to OmniNexus API..."
-      );
-
-      try {
-        const controller =
-          new AbortController();
-
-        const timeout = window.setTimeout(() => {
-          controller.abort();
-        }, 60000);
-
-        const response = await fetch(
-          HEALTH_ENDPOINT,
-          {
-            method: "GET",
-            cache: "no-store",
-            headers: {
-              Accept: "application/json",
-            },
-            signal: controller.signal,
-          }
-        );
-
-        window.clearTimeout(timeout);
-
-        const { data } =
-          await parseApiResponse(response);
-
-        if (!response.ok) {
-          const message =
-            extractApiMessage(data) ||
-            `Backend returned HTTP ${response.status}.`;
-
-          throw new Error(message);
-        }
-
-        const status =
-          typeof data.status === "string"
-            ? data.status.toLowerCase()
-            : "";
-
-        const service =
-          typeof data.service === "string"
-            ? data.service
-            : "";
-
-        if (service) {
-          setHealthService(service);
-        }
-
-        if (
-          status === "healthy" ||
-          status === "ok"
-        ) {
-          setHealthState("online");
-
-          setHealthMessage(
-            "OmniNexus API connected"
-          );
-        } else {
-          setHealthState("online");
-
-          setHealthMessage(
-            "API Responding"
-          );
-        }
-      } catch (err) {
-        console.error(
-          "OmniNexus health check failed:",
-          err
-        );
-
-        setHealthState("offline");
-
-        if (
-          err instanceof DOMException &&
-          err.name === "AbortError"
-        ) {
-          setHealthMessage(
-            "API is waking up. Retrying automatically..."
-          );
-        } else if (err instanceof Error) {
-          setHealthMessage(
-            err.message ||
-            "OmniNexus API is offline"
-          );
-        } else {
-          setHealthMessage(
-            "OmniNexus API is offline"
-          );
-        }
-      }
-    },
-    []
-  );
-
-  /* =========================================================
-     INITIAL HEALTH CHECK
-     ========================================================= */
-
-  useEffect(() => {
-    checkBackendHealth();
-    const retryTimer = window.setInterval(checkBackendHealth, 15000);
-    return () => window.clearInterval(retryTimer);
-  }, [checkBackendHealth]);
-
-  /* =========================================================
-     HEALTH CONFIGURATION
-     ========================================================= */
+  const {
+    state: healthState, message: healthMessage, busy, payload,
+    recheck: checkBackendHealth,
+  } = useApiHealth();
+  const healthService = typeof payload?.service === "string"
+    ? payload.service : "OmniNexus API";
+  const pendingAuth = useRef<AbortController | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => () => {
+    pendingAuth.current?.abort();
+    pendingAuth.current = null;
+  }, []);
 
   const healthConfig = useMemo(
     () => ({
       checking: {
-        label: "CONNECTING",
+        label: "CHECKING SERVER",
         color: "text-amber-400",
         bg: "bg-amber-500/10",
         border: "border-amber-500/20",
@@ -411,7 +285,7 @@ export default function Login() {
       },
 
       offline: {
-        label: "SYSTEM OFFLINE",
+        label: "CONNECTION UNAVAILABLE",
         color: "text-rose-400",
         bg: "bg-rose-500/10",
         border: "border-rose-500/20",
@@ -480,7 +354,7 @@ export default function Login() {
   ) => {
     event.preventDefault();
 
-    if (loading) {
+    if (loading || pendingAuth.current) {
       return;
     }
 
@@ -491,7 +365,15 @@ export default function Login() {
       return;
     }
 
+    if (!navigator.onLine) {
+      setError("Reconnect to the internet before submitting.");
+      return;
+    }
     setLoading(true);
+    const controller = new AbortController();
+    pendingAuth.current = controller;
+    const reminder = window.setTimeout(() => setWaiting(true), 4000);
+    const deadline = window.setTimeout(() => controller.abort(), 90000);
 
     const endpoint = isLogin
       ? LOGIN_ENDPOINT
@@ -502,6 +384,7 @@ export default function Login() {
         endpoint,
         {
           method: "POST",
+          signal: controller.signal,
 
           headers: {
             "Content-Type":
@@ -517,11 +400,17 @@ export default function Login() {
         }
       );
 
+      if (!response.headers.get("content-type")?.includes("application/json")) {
+        throw new Error("The server is not ready. Please wait for the connection check and try again.");
+      }
       const { data, rawText } =
         await parseApiResponse(
           response
         );
 
+      if (pendingAuth.current !== controller || controller.signal.aborted) {
+        throw new Error("Request cancelled.");
+      }
       /* -----------------------------------------------------
          HTTP ERROR
          ----------------------------------------------------- */
@@ -641,41 +530,23 @@ export default function Login() {
 
       setShowPassword(false);
     } catch (err) {
-      console.error(
-        "OmniNexus authentication error:",
-        err
-      );
-
-      let message =
-        "Unable to communicate with the OmniNexus API.";
-
-      if (err instanceof Error) {
-        message =
-          err.message ||
-          message;
+      if (pendingAuth.current !== controller) return;
+      if (controller.signal.aborted || err instanceof TypeError) {
+        setError(isLogin
+          ? "The server did not confirm sign-in. Check your connection and try again."
+          : "Account creation was not confirmed. Try signing in before submitting again.");
+        void checkBackendHealth();
       } else {
-        const extracted =
-          extractApiMessage(err);
-
-        if (extracted) {
-          message = extracted;
-        }
+        setError(err instanceof Error ? err.message : "Unable to complete the request.");
       }
-
-      /*
-       * Extra protection against the exact issue
-       * visible in your screenshot.
-       */
-      if (
-        message === "[object Object]"
-      ) {
-        message =
-          "The backend returned an unreadable error object. Check the FastAPI response.";
-      }
-
-      setError(message);
     } finally {
-      setLoading(false);
+      window.clearTimeout(reminder);
+      window.clearTimeout(deadline);
+      if (pendingAuth.current === controller) {
+        pendingAuth.current = null;
+        setWaiting(false);
+        setLoading(false);
+      }
     }
   };
 
@@ -980,7 +851,7 @@ export default function Login() {
                   </span>
 
                   <span className="ml-auto text-emerald-400">
-                    :8001
+                    {healthState === "online" ? "READY" : "WAITING"}
                   </span>
                 </div>
 
@@ -991,7 +862,7 @@ export default function Login() {
                   </span>
 
                   <span className="text-slate-500">
-                    SQLite Data Engine
+                    Database
                   </span>
 
                   <span
@@ -1323,6 +1194,8 @@ export default function Login() {
                 className={`
                   mb-6
                   flex
+                  flex-wrap
+                  gap-3
                   items-center
                   justify-between
                   rounded-xl
@@ -1333,9 +1206,10 @@ export default function Login() {
                   ${currentHealth.border}
                 `}
               >
-                <div className="flex items-center gap-3">
+                <div role="status" className="flex min-w-40 flex-1 items-center gap-3">
                   <span
                     className={`
+                      shrink-0
                       h-2
                       w-2
                       rounded-full
@@ -1361,10 +1235,8 @@ export default function Login() {
                       {currentHealth.label}
                     </p>
 
-                    <p className="mt-0.5 text-[10px] text-slate-500">
-                      {IS_PRODUCTION_API
-                        ? "FastAPI · Render Production API"
-                        : "FastAPI · localhost:8001"}
+                    <p className="mt-1 text-xs leading-5 text-slate-500">
+                      {healthMessage}
                     </p>
                   </div>
                 </div>
@@ -1372,10 +1244,7 @@ export default function Login() {
                 <button
                   type="button"
                   onClick={checkBackendHealth}
-                  disabled={
-                    healthState ===
-                    "checking"
-                  }
+                  disabled={busy}
                   className="
                     flex
                     items-center
@@ -1391,17 +1260,14 @@ export default function Login() {
                 >
                   <RefreshCw
                     size={11}
-                    className={
-                      healthState ===
-                        "checking"
+                    className={busy && healthState !== "online"
                         ? "animate-spin"
                         : ""
                     }
                   />
 
-                  {healthState ===
-                    "checking"
-                    ? "CHECKING..."
+                  {busy && healthState !== "online"
+                    ? "CHECKING…"
                     : "RECHECK"}
                 </button>
               </div>
@@ -1439,13 +1305,7 @@ export default function Login() {
                       {error}
                     </p>
 
-                    {healthState ===
-                      "offline" && (
-                        <p className="mt-2 text-[10px] leading-4 text-rose-400/60">
-                          Confirm that FastAPI is
-                          running on localhost:8001.
-                        </p>
-                      )}
+
                   </div>
                 </div>
               )}
@@ -1760,7 +1620,7 @@ export default function Login() {
                       />
 
                       <span>
-                        {isLogin
+                        {waiting ? "WAITING FOR SERVER…" : isLogin
                           ? "SIGNING IN..."
                           : "CREATING ACCOUNT..."}
                       </span>
@@ -1784,22 +1644,6 @@ export default function Login() {
                   )}
                 </button>
 
-                {/* Backend warning */}
-                {healthState ===
-                  "offline" && (
-                    <div className="flex items-center justify-center gap-2 text-center">
-                      <WifiOff
-                        size={12}
-                        className="text-rose-500"
-                      />
-
-                      <span className="text-[10px] text-slate-600">
-                        Authentication is
-                        unavailable while the
-                        OmniNexus API is offline.
-                      </span>
-                    </div>
-                  )}
               </form>
 
               {/* =================================================
@@ -1884,7 +1728,7 @@ export default function Login() {
                 />
 
                 <span className="text-[9px] uppercase tracking-widest text-slate-600">
-                  SQLite
+                  Database
                 </span>
               </div>
 
@@ -1910,7 +1754,7 @@ export default function Login() {
                 />
 
                 <span className="text-[9px] uppercase tracking-widest text-slate-600">
-                  API Ready
+                  {healthState === "online" ? "API Ready" : "API Pending"}
                 </span>
               </div>
             </div>

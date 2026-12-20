@@ -1,5 +1,7 @@
 ﻿"use client";
 
+import { useApiHealth } from "@/lib/useApiHealth";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -213,7 +215,8 @@ export default function RecruiterDashboard() {
   const [analyzing, setAnalyzing] = useState(false);
   const [parsingResume, setParsingResume] = useState(false);
   const [parseError, setParseError] = useState("");
-  const [backendOnline, setBackendOnline] = useState(false);
+  const { state: connection, recheck: checkBackend } = useApiHealth();
+  const backendOnline = connection === "online";
 
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
 
@@ -255,26 +258,7 @@ export default function RecruiterDashboard() {
    * ------------------------------------------------------------
    */
 
-  const checkBackend = async () => {
-    try {
-      const response = await fetch(`${API_BASE}/api/v1/health`, {
-        method: "GET",
-        cache: "no-store",
-      });
 
-      setBackendOnline(response.ok);
-    } catch {
-      setBackendOnline(false);
-    }
-  };
-
-  useEffect(() => {
-    checkBackend();
-
-    const interval = setInterval(checkBackend, 10000);
-
-    return () => clearInterval(interval);
-  }, []);
 
   useEffect(() => {
     try {
@@ -413,11 +397,9 @@ export default function RecruiterDashboard() {
 
       if (response.ok && data.status === "success") {
         setAnalysis(data);
-        setBackendOnline(true);
       } else {
-        // A backend error is not an API outage. Keep the health indicator true
+        // Leave connection status to the health check
         // and show a deterministic local result for the current candidate.
-        setBackendOnline(true);
         const localScore = calculateLocalScore(skills);
         setAnalysis({
           status: "local",
@@ -428,7 +410,6 @@ export default function RecruiterDashboard() {
       }
     } catch (error) {
       console.error("Talent analysis failed:", error);
-      setBackendOnline(false);
 
       /*
        * Local calculation so the interface doesn't become
@@ -550,10 +531,8 @@ export default function RecruiterDashboard() {
         throw new Error("Talent matching failed");
       }
       setTalentMatches(data.matches);
-      setBackendOnline(true);
     } catch (error) {
       console.error("Talent matching failed:", error);
-      setBackendOnline(false);
       setTalentMatches([]);
     }
   }, [demoCandidateProfiles, role]);
@@ -907,14 +886,14 @@ export default function RecruiterDashboard() {
                 <span
                   className={`w-2 h-2 rounded-full ${backendOnline
                     ? "bg-emerald-400 animate-pulse"
-                    : "bg-rose-400"
+                    : connection === "checking" ? "bg-amber-400" : "bg-rose-400"
                     }`}
                 />
 
                 <span className="text-xs font-bold text-slate-400">
                   {backendOnline
                     ? "FastAPI Connected"
-                    : "Backend Offline"}
+                    : connection === "checking" ? "Checking server" : "Server unavailable"}
                 </span>
               </div>
 

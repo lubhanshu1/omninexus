@@ -1,5 +1,7 @@
 ﻿"use client";
 
+import { useApiHealth } from "@/lib/useApiHealth";
+
 import {
   useCallback,
   useEffect,
@@ -187,12 +189,12 @@ export default function DatabaseView() {
   const [lastUpdated, setLastUpdated] = useState("");
   const [lastRefreshDate, setLastRefreshDate] = useState("");
 
-  const [apiHealth, setApiHealth] = useState<HealthState>("CHECKING");
+  const { state: connection, latency: healthLatency } = useApiHealth();
+  const apiHealth: HealthState = connection === "online" ? "ONLINE" : connection === "offline" ? "OFFLINE" : "CHECKING";
   const [dbHealth, setDbHealth] = useState<HealthState>("CHECKING");
   const [authHealth, setAuthHealth] = useState<HealthState>("CHECKING");
 
   const [registryLatency, setRegistryLatency] = useState<number | null>(null);
-  const [healthLatency, setHealthLatency] = useState<number | null>(null);
 
   const [copied, setCopied] = useState("");
   const [exporting, setExporting] = useState(false);
@@ -219,35 +221,6 @@ export default function DatabaseView() {
   };
 
   /* ========================================================================
-     HEALTH
-     ======================================================================== */
-
-  const checkHealth = useCallback(async () => {
-    const started = performance.now();
-    setApiHealth("CHECKING");
-
-    try {
-      const response = await fetch(`${API_URL}/api/v1/health`, {
-        method: "GET",
-        cache: "no-store",
-      });
-
-      const elapsed = performance.now() - started;
-      setHealthLatency(elapsed);
-
-      if (!response.ok) {
-        setApiHealth("OFFLINE");
-        return;
-      }
-
-      setApiHealth("ONLINE");
-    } catch (healthError) {
-      console.error("Health check failed:", healthError);
-      setApiHealth("OFFLINE");
-    }
-  }, []);
-
-  /* ========================================================================
      FETCH REGISTRY
      ======================================================================== */
 
@@ -259,7 +232,6 @@ export default function DatabaseView() {
 
       if (!token) {
         setAuthHealth("OFFLINE");
-        setApiHealth("UNKNOWN");
         setDbHealth("UNKNOWN");
         setError("Authentication required. Please sign in again.");
         setUsers([]);
@@ -303,7 +275,6 @@ export default function DatabaseView() {
         if (response.status === 401) {
           sessionStorage.removeItem("omninexus_token");
           setAuthHealth("OFFLINE");
-          setApiHealth("ONLINE");
           setDbHealth("UNKNOWN");
           setUsers([]);
           setError("Session expired. Please sign in again.");
@@ -312,7 +283,6 @@ export default function DatabaseView() {
 
         if (response.status === 403) {
           setAuthHealth("ONLINE");
-          setApiHealth("ONLINE");
           setDbHealth("ONLINE");
           setError(
             "Access denied. Your account does not have permission to access the database console."
@@ -321,7 +291,6 @@ export default function DatabaseView() {
         }
 
         if (!response.ok) {
-          setApiHealth("OFFLINE");
           setDbHealth("UNKNOWN");
 
           throw new Error(
@@ -342,7 +311,6 @@ export default function DatabaseView() {
         const records = Array.isArray(data.data) ? data.data : [];
 
         setUsers(records);
-        setApiHealth("ONLINE");
         setDbHealth("ONLINE");
 
         const now = new Date();
@@ -365,7 +333,6 @@ export default function DatabaseView() {
       } catch (requestError) {
         console.error("OmniNexus database error:", requestError);
 
-        setApiHealth("OFFLINE");
         setDbHealth("OFFLINE");
 
         setError(
@@ -422,42 +389,22 @@ export default function DatabaseView() {
 
   useEffect(() => {
     if (adminAllowed !== true) return;
-    checkHealth();
     fetchUsers();
-  }, [adminAllowed, checkHealth, fetchUsers]);
+  }, [adminAllowed, fetchUsers]);
 
   /* ========================================================================
      AUTO REFRESH
      ======================================================================== */
 
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh || adminAllowed !== true) return;
 
     const interval = window.setInterval(() => {
-      checkHealth();
-      fetchUsers(true);
+      if (!document.hidden) fetchUsers(true);
     }, AUTO_REFRESH_MS);
 
     return () => window.clearInterval(interval);
-  }, [autoRefresh, checkHealth, fetchUsers]);
-
-  /* ========================================================================
-     VISIBILITY
-     ======================================================================== */
-
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
-        checkHealth();
-      }
-    };
-
-    document.addEventListener("visibilitychange", handleVisibility);
-
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibility);
-    };
-  }, [checkHealth]);
+  }, [adminAllowed, autoRefresh, fetchUsers]);
 
   /* ========================================================================
      KEYBOARD SHORTCUTS
